@@ -13,19 +13,18 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
-import android.media.MediaDescription
 import android.media.MediaMetadata
-import android.media.browse.MediaBrowser
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Bundle
-import android.service.media.MediaBrowserService
+import android.os.IBinder
 import android.util.Log
 import android.view.Display
 import androidx.core.app.ServiceCompat
@@ -33,7 +32,6 @@ import androidx.core.content.ContextCompat
 import com.dashtube.app.R
 import com.dashtube.app.car.CarPlaybackBridge
 import com.dashtube.app.car.CarPlaybackBridge.CarRemoteCommand
-import com.dashtube.app.iptv.IptvChannel
 import com.dashtube.app.iptv.IptvRepository
 import com.dashtube.app.iptv.SharedIptvEngine
 import com.dashtube.app.remote.PhoneRemoteActivity
@@ -44,13 +42,16 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
- * Sanctioned Android Auto [MediaBrowserService] + [MediaSession] enabling:
+ * Foreground [MediaSession] playback service enabling:
  * - Seamless audio-only continuation of IPTV & YouTube playback while the vehicle is moving.
- * - Native Android Auto Media controls (Play/Pause, Next/Previous Channel or Video, Voice Search).
- * - Browseable Favorites & Live TV categories inside Android Auto's native Media UI while driving.
+ * - Hardware/steering-wheel and notification media controls (Play/Pause, Next/Previous).
  * - Clean AudioFocus arbitration so switching to Spotify/Radio/Podcasts pauses DashTube immediately.
+ *
+ * Intentionally extends [Service] (not an exported `MediaBrowserService`) so Android Auto
+ * continues launching [com.dashtube.app.MainActivity] in fullscreen video mode when parked
+ * instead of replacing the launcher entry with an audio-only media template.
  */
-class DashTubeMediaService : MediaBrowserService() {
+class DashTubeMediaService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var mediaSession: MediaSession
@@ -79,7 +80,6 @@ class DashTubeMediaService : MediaBrowserService() {
             setCallback(sessionCallback)
             isActive = true
         }
-        sessionToken = mediaSession.sessionToken
 
         serviceScope.launch {
             IptvRepository.ensureLoaded(applicationContext)
@@ -119,6 +119,8 @@ class DashTubeMediaService : MediaBrowserService() {
         }
     }
 
+    override fun onBind(intent: Intent?): IBinder? = null
+
     override fun onDestroy() {
         abandonYouTubeAudioFocus()
         stopForegroundCleanly()
@@ -126,127 +128,6 @@ class DashTubeMediaService : MediaBrowserService() {
         mediaSession.release()
         serviceScope.cancel()
         super.onDestroy()
-    }
-
-    override fun onGetRoot(
-        clientPackageName: String,
-        clientUid: Int,
-        rootHints: Bundle?
-    ): BrowserRoot {
-        val extras = Bundle().apply {
-            putBoolean(CONTENT_STYLE_SUPPORTED, true)
-            putInt(CONTENT_STYLE_BROWSABLE_HINT, CONTENT_STYLE_LIST_ITEM_HINT_VALUE)
-            putInt(CONTENT_STYLE_PLAYABLE_HINT, CONTENT_STYLE_LIST_ITEM_HINT_VALUE)
-        }
-        return BrowserRoot(MEDIA_ID_ROOT, extras)
-    }
-
-    override fun onLoadChildren(
-        parentId: String,
-        result: Result<MutableList<MediaBrowser.MediaItem>>
-    ) {
-        result.detach()
-        serviceScope.launch {
-            IptvRepository.ensureLoaded(applicationContext)
-            val items = buildChildrenFor(parentId)
-            result.sendResult(items.toMutableList())
-        }
-    }
-
-    private fun buildChildrenFor(parentId: String): List<MediaBrowser.MediaItem> {
-        return when {
-            parentId == MEDIA_ID_ROOT -> buildRootItems()
-            parentId == MEDIA_ID_FAVORITES -> {
-                val favUrls = IptvRepository.favoriteUrls.value
-                IptvRepository.channels.value
-                    .asSequence()
-                    .filter { it.streamUrl in favUrls }
-                    .take(MAX_BROWSE_ITEMS)
-                    .map(::channelToMediaItem)
-                    .toList()
-            }
-            parentId == MEDIA_ID_CATEGORIES -> {
-                IptvRepository.categories.value
-                    .take(MAX_BROWSE_ITEMS)
-                    .map { cat ->
-                        val desc = MediaDescription.Builder()
-                            .setMediaId("$MEDIA_ID_CATEGORY_PREFIX${cat.name}")
-                            .setTitle(cat.name)
-                            .setSubtitle("${cat.channelCount} channels")
-                            .build()
-                        MediaBrowser.MediaItem(desc, MediaBrowser.MediaItem.FLAG_BROWSABLE)
-                    }
-            }
-            parentId == MEDIA_ID_ALL_CHANNELS -> {
-                IptvRepository.channels.value
-                    .take(MAX_BROWSE_ITEMS)
-                    .map(::channelToMediaItem)
-            }
-            parentId.startsWith(MEDIA_ID_CATEGORY_PREFIX) -> {
-                val catName = parentId.removePrefix(MEDIA_ID_CATEGORY_PREFIX)
-                IptvRepository.channels.value
-                    .asSequence()
-                    .filter { it.group == catName }
-                    .take(MAX_BROWSE_ITEMS)
-                    .map(::channelToMediaItem)
-                    .toList()
-            }
-            else -> emptyList()
-        }
-    }
-
-    private fun buildRootItems(): List<MediaBrowser.MediaItem> {
-        val list = mutableListOf<MediaBrowser.MediaItem>()
-        val favCount = IptvRepository.favoriteUrls.value.size
-        val catCount = IptvRepository.categories.value.size
-        val totalChannels = IptvRepository.channels.value.size
-
-        if (favCount > 0) {
-            list.add(
-                MediaBrowser.MediaItem(
-                    MediaDescription.Builder()
-                        .setMediaId(MEDIA_ID_FAVORITES)
-                        .setTitle("Favorites")
-                        .setSubtitle("$favCount Live TV channels")
-                        .build(),
-                    MediaBrowser.MediaItem.FLAG_BROWSABLE
-                )
-            )
-        }
-        if (catCount > 0) {
-            list.add(
-                MediaBrowser.MediaItem(
-                    MediaDescription.Builder()
-                        .setMediaId(MEDIA_ID_CATEGORIES)
-                        .setTitle("Live TV Categories")
-                        .setSubtitle("$catCount categories")
-                        .build(),
-                    MediaBrowser.MediaItem.FLAG_BROWSABLE
-                )
-            )
-        }
-        if (totalChannels > 0) {
-            list.add(
-                MediaBrowser.MediaItem(
-                    MediaDescription.Builder()
-                        .setMediaId(MEDIA_ID_ALL_CHANNELS)
-                        .setTitle("All Live TV")
-                        .setSubtitle("$totalChannels channels")
-                        .build(),
-                    MediaBrowser.MediaItem.FLAG_BROWSABLE
-                )
-            )
-        }
-        return list
-    }
-
-    private fun channelToMediaItem(channel: IptvChannel): MediaBrowser.MediaItem {
-        val desc = MediaDescription.Builder()
-            .setMediaId("$MEDIA_ID_CHANNEL_PREFIX${channel.streamUrl}")
-            .setTitle(channel.name)
-            .setSubtitle(channel.group.ifBlank { "Live TV" })
-            .build()
-        return MediaBrowser.MediaItem(desc, MediaBrowser.MediaItem.FLAG_PLAYABLE)
     }
 
     private val sessionCallback = object : MediaSession.Callback() {
@@ -553,18 +434,7 @@ class DashTubeMediaService : MediaBrowserService() {
         private const val TAG = "DashTubeMediaService"
         private const val CHANNEL_ID = "dashtube_media_playback"
         private const val NOTIFICATION_ID = 2002
-        private const val MAX_BROWSE_ITEMS = 100
 
-        private const val CONTENT_STYLE_SUPPORTED = "android.media.browse.CONTENT_STYLE_SUPPORTED"
-        private const val CONTENT_STYLE_BROWSABLE_HINT = "android.media.browse.CONTENT_STYLE_BROWSABLE_HINT"
-        private const val CONTENT_STYLE_PLAYABLE_HINT = "android.media.browse.CONTENT_STYLE_PLAYABLE_HINT"
-        private const val CONTENT_STYLE_LIST_ITEM_HINT_VALUE = 1
-
-        private const val MEDIA_ID_ROOT = "__ROOT__"
-        private const val MEDIA_ID_FAVORITES = "__FAVORITES__"
-        private const val MEDIA_ID_CATEGORIES = "__CATEGORIES__"
-        private const val MEDIA_ID_ALL_CHANNELS = "__ALL_CHANNELS__"
-        private const val MEDIA_ID_CATEGORY_PREFIX = "cat:"
         private const val MEDIA_ID_CHANNEL_PREFIX = "ch:"
 
         private const val ACTION_PLAY_PAUSE = "com.dashtube.app.media.PLAY_PAUSE"

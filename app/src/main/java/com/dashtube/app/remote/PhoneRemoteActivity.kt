@@ -11,6 +11,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Bundle
@@ -505,7 +506,13 @@ class PhoneRemoteActivity : AppCompatActivity() {
                 }
             }, YouTubeCarEnhancer.PHONE_REMOTE_BRIDGE_NAME)
 
-            webChromeClient = WebChromeClient()
+            webChromeClient = object : WebChromeClient() {
+                override fun getDefaultVideoPoster(): Bitmap {
+                    return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply {
+                        eraseColor(AndroidColor.BLACK)
+                    }
+                }
+            }
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     val url = request.url?.toString().orEmpty()
@@ -594,6 +601,12 @@ class PhoneRemoteActivity : AppCompatActivity() {
             }, YouTubeCarEnhancer.PHONE_REMOTE_BRIDGE_NAME)
 
             webChromeClient = object : WebChromeClient() {
+                override fun getDefaultVideoPoster(): Bitmap {
+                    return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply {
+                        eraseColor(AndroidColor.BLACK)
+                    }
+                }
+
                 override fun onPermissionRequest(request: PermissionRequest?) {
                     if (request == null) return
                     val grantable = request.resources

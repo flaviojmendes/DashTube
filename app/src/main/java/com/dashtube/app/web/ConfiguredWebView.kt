@@ -103,6 +103,12 @@ fun configureWebView(
 
 
         webChromeClient = object : WebChromeClient() {
+            override fun getDefaultVideoPoster(): Bitmap {
+                return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply {
+                    eraseColor(Color.BLACK)
+                }
+            }
+
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 callbacks.onProgressChange(newProgress)
             }

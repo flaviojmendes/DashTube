@@ -7,9 +7,15 @@
 
 package com.dashtube.app.remote
 
+import android.Manifest
 import android.annotation.SuppressLint
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
+import android.net.Uri
 import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -49,6 +55,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
@@ -88,6 +95,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import com.dashtube.app.car.CarPlaybackBridge
@@ -95,6 +103,9 @@ import com.dashtube.app.car.CarPlaybackBridge.CarRemoteCommand
 import com.dashtube.app.car.YouTubeCarEnhancer
 import com.dashtube.app.iptv.IptvChannel
 import com.dashtube.app.iptv.IptvRepository
+import com.dashtube.app.onboarding.OnboardingPreferences
+import com.dashtube.app.onboarding.OnboardingScreen
+import com.dashtube.app.onboarding.OnboardingStatus
 import com.dashtube.app.ui.compose.screens.version.VersionFetcher
 import com.dashtube.app.update.InAppUpdater
 import kotlinx.coroutines.delay
@@ -124,6 +135,20 @@ class PhoneRemoteActivity : AppCompatActivity() {
     private var isDownloadingUpdate by mutableStateOf(false)
     private var updateDownloadPercent by mutableIntStateOf(0)
     private var resumeUpdateAfterPermissionGrant: Boolean = false
+    private var showOnboarding by mutableStateOf(false)
+    private var onboardingStatus by mutableStateOf(
+        OnboardingStatus(
+            notificationsGranted = false,
+            otaInstallGranted = false,
+            batteryUnrestricted = false
+        )
+    )
+
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {
+        refreshOnboardingStatus()
+    }
 
     private val importM3uFileLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -144,6 +169,9 @@ class PhoneRemoteActivity : AppCompatActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
 
+        showOnboarding = !OnboardingPreferences.isCompleted(this)
+        refreshOnboardingStatus()
+
         lifecycleScope.launch {
             IptvRepository.ensureLoaded(this@PhoneRemoteActivity)
         }
@@ -153,6 +181,14 @@ class PhoneRemoteActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (showOnboarding) {
+                    if (OnboardingPreferences.isCompleted(this@PhoneRemoteActivity)) {
+                        showOnboarding = false
+                    } else {
+                        finish()
+                    }
+                    return
+                }
                 if (selectedTab == RemoteTab.TV) {
                     if (localPreviewChannel != null) {
                         localPreviewChannel = null
@@ -172,18 +208,79 @@ class PhoneRemoteActivity : AppCompatActivity() {
 
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(background = Color.Black, surface = Color.Black)) {
-                PhoneRemoteScreen()
+                if (showOnboarding) {
+                    OnboardingScreen(
+                        context = this@PhoneRemoteActivity,
+                        status = onboardingStatus,
+                        onRequestNotifications = {
+                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        },
+                        onOpenOtaInstallPermission = {
+                            runCatching {
+                                startActivity(
+                                    Intent(
+                                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                        Uri.parse("package:$packageName")
+                                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }
+                        },
+                        onOpenBatterySettings = {
+                            runCatching {
+                                startActivity(
+                                    Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }.onFailure {
+                                runCatching {
+                                    startActivity(
+                                        Intent(
+                                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                            Uri.parse("package:$packageName")
+                                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                }
+                            }
+                        },
+                        onImportM3uFile = {
+                            importM3uFileLauncher.launch(arrayOf("*/*"))
+                        },
+                        onFinish = { openLiveTv ->
+                            OnboardingPreferences.setCompleted(this@PhoneRemoteActivity, true)
+                            selectedTab = if (openLiveTv) RemoteTab.TV else RemoteTab.YOUTUBE
+                            showOnboarding = false
+                        }
+                    )
+                } else {
+                    PhoneRemoteScreen()
+                }
             }
         }
     }
 
+    private fun refreshOnboardingStatus() {
+        val notifGranted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+        val otaGranted = packageManager.canRequestPackageInstalls()
+        val pm = getSystemService(PowerManager::class.java)
+        val batteryOk = pm?.isIgnoringBatteryOptimizations(packageName) == true
+        onboardingStatus = OnboardingStatus(
+            notificationsGranted = notifGranted,
+            otaInstallGranted = otaGranted,
+            batteryUnrestricted = batteryOk
+        )
+    }
+
     override fun onResume() {
         super.onResume()
+        refreshOnboardingStatus()
         if (resumeUpdateAfterPermissionGrant && packageManager.canRequestPackageInstalls()) {
             resumeUpdateAfterPermissionGrant = false
             availableUpdate?.let { startInAppUpdate(it) }
         }
-        if (selectedTab == RemoteTab.YOUTUBE && localPreviewChannel == null) {
+        if (!showOnboarding && selectedTab == RemoteTab.YOUTUBE && localPreviewChannel == null) {
             resumePhoneWebView()
         } else {
             suspendPhoneWebView()
@@ -246,7 +343,8 @@ class PhoneRemoteActivity : AppCompatActivity() {
         autoCastEnabled && CarPlaybackBridge.isCarSessionActive.value
 
     private fun shouldCastYouTubeToCarNow(): Boolean =
-        shouldCastToCarNow() &&
+        !showOnboarding &&
+            shouldCastToCarNow() &&
             selectedTab == RemoteTab.YOUTUBE &&
             localPreviewChannel == null &&
             lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
@@ -407,7 +505,12 @@ class PhoneRemoteActivity : AppCompatActivity() {
                 },
                 onHome = { remoteWebView?.loadUrl(CarPlaybackBridge.YOUTUBE_HOME_URL) },
                 onToggleAutoCast = ::toggleAutoCast,
-                onAddM3u = { openAddM3uSignal++ }
+                onAddM3u = { openAddM3uSignal++ },
+                onOpenSetupGuide = {
+                    suspendPhoneWebView()
+                    refreshOnboardingStatus()
+                    showOnboarding = true
+                }
             )
 
             val pendingUpdate = availableUpdate
@@ -537,7 +640,8 @@ class PhoneRemoteActivity : AppCompatActivity() {
         onBack: () -> Unit,
         onHome: () -> Unit,
         onToggleAutoCast: () -> Unit,
-        onAddM3u: () -> Unit
+        onAddM3u: () -> Unit,
+        onOpenSetupGuide: () -> Unit
     ) {
         Row(
             modifier = Modifier
@@ -689,6 +793,14 @@ class PhoneRemoteActivity : AppCompatActivity() {
                             fontWeight = FontWeight.SemiBold
                         )
                     }
+                }
+                IconButton(onClick = onOpenSetupGuide, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
+                        contentDescription = "Setup guide",
+                        tint = Color.White.copy(alpha = 0.65f),
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
         }

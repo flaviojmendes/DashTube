@@ -344,7 +344,7 @@ private fun WelcomeStepContent() {
     )
     Spacer(Modifier.height(10.dp))
     Text(
-        text = "A clean YouTube & Live TV experience built for Android Auto. Let's get everything ready in under a minute.",
+        text = "A clean YouTube, Netflix & Live TV experience built for Android Auto. Let's get everything ready in under a minute.",
         color = Color.White.copy(alpha = 0.68f),
         fontSize = 15.sp,
         lineHeight = 22.sp
@@ -355,7 +355,7 @@ private fun WelcomeStepContent() {
     FeatureHighlightRow(
         icon = Icons.Rounded.DirectionsCar,
         title = "Car-First Video When Parked",
-        description = "Opens straight into dark YouTube theater or fullscreen Live TV with zero browser clutter."
+        description = "Switch between dark YouTube, Netflix (Widevine L3), and fullscreen Live TV with zero browser clutter."
     )
     Spacer(Modifier.height(14.dp))
     FeatureHighlightRow(

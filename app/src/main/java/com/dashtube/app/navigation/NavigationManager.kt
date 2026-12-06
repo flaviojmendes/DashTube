@@ -24,12 +24,15 @@ import android.view.View
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.isVisible
 import com.dashtube.app.R
+import com.dashtube.app.car.CarPlaybackBridge
 import com.dashtube.app.data.BrowserPreferences
 import com.dashtube.app.databinding.ActivityMainBinding
+import com.dashtube.app.model.UserAgentProfile
 import com.dashtube.app.permissions.PermissionManager
 import com.dashtube.app.startpage.StartPageManager
 import com.dashtube.app.tabs.TabManager
 import com.dashtube.app.ui.BrowserUIManager
+import com.dashtube.app.web.UserAgentManager
 
 class NavigationManager(
     private val activity: AppCompatActivity,
@@ -133,6 +136,20 @@ class NavigationManager(
 
         val scheme = uri.scheme?.lowercase()
         val host = uri.host?.lowercase()
+
+        // Netflix requires a Desktop Chrome User-Agent to serve its HTML5 web player instead of
+        // an unsupported-browser / app-download redirect; restore normal UA when switching back to YouTube.
+        if (CarPlaybackBridge.isNetflixHost(host)) {
+            if (!UserAgentManager.isBrowserIdentityApplied(targetWebView, UserAgentProfile.ANDROID_CHROME, desktop = true)) {
+                UserAgentManager.applyBrowserIdentity(targetWebView, UserAgentProfile.ANDROID_CHROME, desktop = true)
+            }
+        } else if (CarPlaybackBridge.isYouTubeHost(host)) {
+            val profile = BrowserPreferences.getUserAgentProfile(activity)
+            val desktop = BrowserPreferences.shouldUseDesktopMode(activity)
+            if (!UserAgentManager.isBrowserIdentityApplied(targetWebView, profile, desktop)) {
+                UserAgentManager.applyBrowserIdentity(targetWebView, profile, desktop)
+            }
+        }
 
         if (scheme == "http" && !BrowserPreferences.isHostAllowedCleartext(activity, host)) {
             permissionManager.showCleartextNavigationDialog(

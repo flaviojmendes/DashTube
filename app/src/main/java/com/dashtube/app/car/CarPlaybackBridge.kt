@@ -38,6 +38,7 @@ import java.util.concurrent.atomic.AtomicReference
 object CarPlaybackBridge {
 
     const val YOUTUBE_HOME_URL = "https://m.youtube.com/"
+    const val NETFLIX_HOME_URL = "https://www.netflix.com/browse"
 
     data class CarPlaybackState(
         val title: String = "",
@@ -50,6 +51,7 @@ object CarPlaybackBridge {
         val currentTimeSeconds: Int = 0,
         val durationSeconds: Int = 0,
         val isIptvMode: Boolean = false,
+        val isNetflixMode: Boolean = false,
         val isBuffering: Boolean = false,
         val errorMessage: String? = null
     )
@@ -181,6 +183,17 @@ object CarPlaybackBridge {
             return "https://m.youtube.com$path$query"
         }
 
+        val netflixId = extractNetflixTitleId(uri, host)
+        if (netflixId != null) {
+            return "https://www.netflix.com/watch/$netflixId"
+        }
+
+        if (isNetflixHost(host)) {
+            val path = uri.rawPath.orEmpty().ifEmpty { "/browse" }
+            val query = uri.rawQuery?.takeIf { it.isNotBlank() }?.let { "?$it" }.orEmpty()
+            return "https://www.netflix.com$path$query"
+        }
+
         return trimmed
     }
 
@@ -193,11 +206,36 @@ object CarPlaybackBridge {
             h.endsWith(".youtube-nocookie.com")
     }
 
+    fun isNetflixHost(host: String?): Boolean {
+        val h = host?.lowercase().orEmpty()
+        return h == "netflix.com" || h.endsWith(".netflix.com")
+    }
+
+    fun isNetflixWatchUrl(rawUrl: String?): Boolean {
+        if (rawUrl.isNullOrBlank()) return false
+        val uri = runCatching { URI(rawUrl.trim()) }.getOrNull() ?: return false
+        val host = uri.host?.lowercase().orEmpty()
+        if (!isNetflixHost(host)) return false
+        val segments = uri.rawPath.orEmpty().split('/').filter { it.isNotBlank() }
+        return segments.firstOrNull()?.lowercase() == "watch" &&
+            segments.getOrNull(1)?.all { it.isDigit() } == true
+    }
+
     fun isYouTubeVideoUrl(rawUrl: String?): Boolean {
         if (rawUrl.isNullOrBlank()) return false
         val uri = runCatching { URI(rawUrl.trim()) }.getOrNull() ?: return false
         val host = uri.host?.lowercase().orEmpty()
         return extractYouTubeVideoId(uri, host) != null
+    }
+
+    private fun extractNetflixTitleId(uri: URI, host: String): String? {
+        if (!isNetflixHost(host)) return null
+        val segments = uri.rawPath.orEmpty().split('/').filter { it.isNotBlank() }
+        val first = segments.firstOrNull()?.lowercase()
+        if (first == "watch" || first == "title") {
+            return segments.getOrNull(1)?.takeIf { it.length in 4..16 && it.all(Char::isDigit) }
+        }
+        return null
     }
 
     fun extractFirstHttpUrl(text: String?): String? {

@@ -45,14 +45,16 @@ object ResumeSessionStore {
     }
 
     fun saveYouTube(context: Context, videoUrl: String, title: String, positionSeconds: Int) {
-        if (!CarPlaybackBridge.isYouTubeVideoUrl(videoUrl)) return
+        val isYouTube = CarPlaybackBridge.isYouTubeVideoUrl(videoUrl)
+        val isNetflix = CarPlaybackBridge.isNetflixWatchUrl(videoUrl)
+        if (!isYouTube && !isNetflix) return
         val normalizedBase = CarPlaybackBridge.normalizeCastUrl(videoUrl) ?: return
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_TYPE, TYPE_YOUTUBE)
             .putString(KEY_URL, normalizedBase)
             .putString(KEY_TITLE, title)
-            .putInt(KEY_POSITION_SEC, positionSeconds.coerceAtLeast(0))
+            .putInt(KEY_POSITION_SEC, if (isYouTube) positionSeconds.coerceAtLeast(0) else 0)
             .putLong(KEY_SAVED_AT_MS, System.currentTimeMillis())
             .apply()
     }

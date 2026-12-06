@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.List
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
@@ -60,6 +61,7 @@ fun CarMinimalControlPill(
     stateHolder: MenuStateHolder,
     onBack: () -> Unit,
     onYouTubeHome: () -> Unit,
+    onNetflixHome: () -> Unit,
     onToggleTheater: () -> Unit,
     onOpenIptvChannels: () -> Unit,
     onPrevChannel: () -> Unit,
@@ -96,7 +98,7 @@ fun CarMinimalControlPill(
                 }
             }
 
-            // Explicit labeled mode switcher: YouTube | Live TV
+            // Explicit labeled mode switcher: YouTube | Netflix | Live TV
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
@@ -107,8 +109,14 @@ fun CarMinimalControlPill(
                 ModeSegment(
                     label = "YouTube",
                     icon = Icons.Rounded.PlayArrow,
-                    selected = !playback.isIptvMode,
+                    selected = !playback.isIptvMode && !playback.isNetflixMode,
                     onClick = onYouTubeHome
+                )
+                ModeSegment(
+                    label = "Netflix",
+                    icon = Icons.Rounded.Movie,
+                    selected = !playback.isIptvMode && playback.isNetflixMode,
+                    onClick = onNetflixHome
                 )
                 ModeSegment(
                     label = "Live TV",

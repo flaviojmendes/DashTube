@@ -1,6 +1,6 @@
 # DashTube
 
-Minimalist YouTube & Live TV (IPTV M3U/M3U8) experience for Android Auto (Android 15–17) with a dedicated phone remote controller and built-in OTA self-updates.
+Minimalist YouTube, Netflix & Live TV (IPTV M3U/M3U8) experience for Android Auto (Android 15–17) with a dedicated phone remote controller and built-in OTA self-updates.
 
 [![Android](https://img.shields.io/badge/Android-15%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://www.android.com/)
 [![License](https://img.shields.io/badge/License-GPLv3-blue.svg?style=for-the-badge)](LICENSE)
@@ -8,9 +8,9 @@ Minimalist YouTube & Live TV (IPTV M3U/M3U8) experience for Android Auto (Androi
 
 ## Features
 
-- **Minimalist Car Screen:** Launches straight into dark OLED YouTube with auto-theater playback and an auto-hiding minimal floating control pill.
-- **Phone Remote & Live TV Hub:** Browse YouTube or M3U/M3U8 IPTV playlists right from your phone and tap any video or channel to cast instantly to the car screen — with zero pairing and live playback controls.
-- **Share from Official YouTube:** Tap **Share → Play in Car** from the official YouTube app to cast any video straight to your head unit.
+- **Minimalist Car Screen:** Switch in 1 tap between dark OLED YouTube, Netflix (automatic Desktop Chrome identity + Widevine L3), and fullscreen Live TV.
+- **Phone Remote & Live TV Hub:** Browse YouTube, Netflix, or M3U/M3U8 IPTV playlists right from your phone and tap any video, title, or channel to cast instantly to the car screen — with zero pairing and live playback controls.
+- **Share from Official YouTube & Netflix Apps:** Tap **Share → Play in Car** from YouTube or Netflix to cast straight to your head unit.
 - **Native Media3 ExoPlayer IPTV:** Fullscreen HLS / MPEG-TS / DASH / HTTP playback with full WebView/audio isolation so YouTube never interrupts Live TV.
 - **Built-in OTA Self-Updater:** No third-party app store or updater required. DashTube checks GitHub Releases automatically and downloads + installs signed in-place updates directly inside the app.
 - **Android 17 Ready:** Foreground service session continuity while the phone screen is locked, car `DisplayContext` anchoring, and secondary-display focus handling.

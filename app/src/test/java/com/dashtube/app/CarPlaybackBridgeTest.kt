@@ -104,4 +104,19 @@ class CarPlaybackBridgeTest {
         val expired = CarPlaybackBridge.consumePendingVideoUrl(System.currentTimeMillis() + 60_000L)
         assertNull(expired)
     }
+
+    @Test
+    fun normalizesAndDetectsNetflixUrls() {
+        assertEquals(
+            "https://www.netflix.com/watch/80192098",
+            CarPlaybackBridge.normalizeCastUrl("https://www.netflix.com/title/80192098?s=a&trkid=123")
+        )
+        assertEquals(
+            "https://www.netflix.com/watch/80192098",
+            CarPlaybackBridge.normalizeCastUrl("https://www.netflix.com/watch/80192098?trackId=200257859")
+        )
+        assertTrue(CarPlaybackBridge.isNetflixHost("www.netflix.com"))
+        assertTrue(CarPlaybackBridge.isNetflixWatchUrl("https://www.netflix.com/watch/80192098"))
+        assertFalse(CarPlaybackBridge.isNetflixWatchUrl("https://www.netflix.com/browse"))
+    }
 }

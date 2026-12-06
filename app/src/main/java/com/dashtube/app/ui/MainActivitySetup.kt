@@ -196,6 +196,10 @@ class MainActivitySetup(
                 actions.onExitIptvToYouTube()
                 managers.navigationManager.loadUrlFromIntent(CarPlaybackBridge.YOUTUBE_HOME_URL)
             },
+            onNetflixHome = {
+                actions.onExitIptvToYouTube()
+                managers.navigationManager.loadUrlFromIntent(CarPlaybackBridge.NETFLIX_HOME_URL)
+            },
             onToggleTheater = {
                 actions.getWebView()?.evaluateJavascript(
                     "window.__aabToggleTheater && window.__aabToggleTheater()",

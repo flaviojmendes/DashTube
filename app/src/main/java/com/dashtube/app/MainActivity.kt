@@ -742,6 +742,8 @@ class MainActivity : AppCompatActivity(), MainActivityCallbackFactory.CallbackHo
     }
 
     private fun syncUserAgentProfile() {
+        val currentHost = runCatching { android.net.Uri.parse(currentUrl).host }.getOrNull()
+        if (CarPlaybackBridge.isNetflixHost(currentHost)) return
         managers.tabManager.updateUserAgentProfile(
             BrowserPreferences.getUserAgentProfile(this),
             BrowserPreferences.shouldUseDesktopMode(this)

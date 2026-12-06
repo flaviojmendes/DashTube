@@ -32,6 +32,7 @@ import android.webkit.WebViewClient
 import androidx.webkit.WebViewFeature
 import com.dashtube.app.R
 import com.dashtube.app.car.CarPlaybackBridge
+import com.dashtube.app.car.NetflixCarEnhancer
 import com.dashtube.app.car.YouTubeCarEnhancer
 import com.dashtube.app.data.BrowserPreferences
 import com.dashtube.app.util.DisplayContextHelper
@@ -80,6 +81,8 @@ class BrowserWebViewClient(
         if (CarPlaybackBridge.isIptvActive()) {
             view.evaluateJavascript(YouTubeCarEnhancer.PAUSE_ALL_MEDIA_SCRIPT, null)
             view.onPause()
+        } else if (CarPlaybackBridge.isNetflixHost(host)) {
+            view.evaluateJavascript(NetflixCarEnhancer.CAR_NETFLIX_SCRIPT, null)
         } else if (CarPlaybackBridge.isYouTubeHost(host)) {
             view.evaluateJavascript(YouTubeCarEnhancer.CAR_YOUTUBE_SCRIPT, null)
         }

@@ -20,11 +20,14 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -67,6 +70,7 @@ import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LiveTv
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay10
@@ -100,14 +104,18 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import com.dashtube.app.car.CarPlaybackBridge
 import com.dashtube.app.car.CarPlaybackBridge.CarRemoteCommand
+import com.dashtube.app.car.NetflixCarEnhancer
 import com.dashtube.app.car.YouTubeCarEnhancer
 import com.dashtube.app.iptv.IptvChannel
 import com.dashtube.app.iptv.IptvRepository
+import com.dashtube.app.model.UserAgentProfile
 import com.dashtube.app.onboarding.OnboardingPreferences
 import com.dashtube.app.onboarding.OnboardingScreen
 import com.dashtube.app.onboarding.OnboardingStatus
 import com.dashtube.app.ui.compose.screens.version.VersionFetcher
 import com.dashtube.app.update.InAppUpdater
+import com.dashtube.app.web.UserAgentManager
+import com.dashtube.app.web.WebScripts
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -122,9 +130,11 @@ import kotlinx.coroutines.launch
  */
 class PhoneRemoteActivity : AppCompatActivity() {
 
-    private enum class RemoteTab { YOUTUBE, TV }
+    private enum class RemoteTab { YOUTUBE, NETFLIX, TV }
 
     private var remoteWebView: WebView? = null
+    private var netflixWebView: WebView? = null
+    private var hasInitializedNetflix by mutableStateOf(false)
     private var selectedTab by mutableStateOf(RemoteTab.YOUTUBE)
     private var autoCastEnabled by mutableStateOf(true)
     private var localPreviewChannel by mutableStateOf<IptvChannel?>(null)
@@ -192,6 +202,15 @@ class PhoneRemoteActivity : AppCompatActivity() {
                 if (selectedTab == RemoteTab.TV) {
                     if (localPreviewChannel != null) {
                         localPreviewChannel = null
+                    } else {
+                        selectedTab = RemoteTab.YOUTUBE
+                    }
+                    return
+                }
+                if (selectedTab == RemoteTab.NETFLIX) {
+                    val nwv = netflixWebView
+                    if (nwv != null && nwv.canGoBack()) {
+                        nwv.goBack()
                     } else {
                         selectedTab = RemoteTab.YOUTUBE
                     }
@@ -280,20 +299,36 @@ class PhoneRemoteActivity : AppCompatActivity() {
             resumeUpdateAfterPermissionGrant = false
             availableUpdate?.let { startInAppUpdate(it) }
         }
-        if (!showOnboarding && selectedTab == RemoteTab.YOUTUBE && localPreviewChannel == null) {
-            resumePhoneWebView()
+        if (!showOnboarding && localPreviewChannel == null) {
+            when (selectedTab) {
+                RemoteTab.YOUTUBE -> {
+                    suspendNetflixWebView()
+                    resumePhoneWebView()
+                }
+                RemoteTab.NETFLIX -> {
+                    suspendPhoneWebView()
+                    resumeNetflixWebView()
+                }
+                RemoteTab.TV -> {
+                    suspendPhoneWebView()
+                    suspendNetflixWebView()
+                }
+            }
         } else {
             suspendPhoneWebView()
+            suspendNetflixWebView()
         }
     }
 
     override fun onPause() {
         suspendPhoneWebView()
+        suspendNetflixWebView()
         super.onPause()
     }
 
     override fun onStop() {
         suspendPhoneWebView()
+        suspendNetflixWebView()
         super.onStop()
     }
 
@@ -305,6 +340,13 @@ class PhoneRemoteActivity : AppCompatActivity() {
             destroy()
         }
         remoteWebView = null
+        netflixWebView?.apply {
+            evaluateJavascript(YouTubeCarEnhancer.PAUSE_ALL_MEDIA_SCRIPT, null)
+            stopLoading()
+            (parent as? ViewGroup)?.removeView(this)
+            destroy()
+        }
+        netflixWebView = null
         super.onDestroy()
     }
 
@@ -349,8 +391,23 @@ class PhoneRemoteActivity : AppCompatActivity() {
             localPreviewChannel == null &&
             lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
 
+    private fun shouldCastNetflixToCarNow(): Boolean =
+        !showOnboarding &&
+            shouldCastToCarNow() &&
+            selectedTab == RemoteTab.NETFLIX &&
+            localPreviewChannel == null &&
+            lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+
     private fun suspendPhoneWebView() {
         remoteWebView?.apply {
+            evaluateJavascript(YouTubeCarEnhancer.PAUSE_ALL_MEDIA_SCRIPT, null)
+            onPause()
+            visibility = View.GONE
+        }
+    }
+
+    private fun suspendNetflixWebView() {
+        netflixWebView?.apply {
             evaluateJavascript(YouTubeCarEnhancer.PAUSE_ALL_MEDIA_SCRIPT, null)
             onPause()
             visibility = View.GONE
@@ -369,9 +426,25 @@ class PhoneRemoteActivity : AppCompatActivity() {
         }
     }
 
+    private fun resumeNetflixWebView() {
+        netflixWebView?.apply {
+            visibility = View.VISIBLE
+            onResume()
+            evaluateJavascript(YouTubeCarEnhancer.RESUME_PHONE_SCRIPT, null)
+            evaluateJavascript(
+                YouTubeCarEnhancer.setPhoneAutoCastScript(shouldCastNetflixToCarNow()),
+                null
+            )
+        }
+    }
+
     private fun syncWebViewCastFlag() {
         remoteWebView?.evaluateJavascript(
             YouTubeCarEnhancer.setPhoneAutoCastScript(shouldCastYouTubeToCarNow()),
+            null
+        )
+        netflixWebView?.evaluateJavascript(
+            YouTubeCarEnhancer.setPhoneAutoCastScript(shouldCastNetflixToCarNow()),
             null
         )
     }
@@ -383,6 +456,7 @@ class PhoneRemoteActivity : AppCompatActivity() {
 
     private fun handleSelectChannel(channel: IptvChannel) {
         suspendPhoneWebView()
+        suspendNetflixWebView()
         if (shouldCastToCarNow()) {
             localPreviewChannel = null
             CarPlaybackBridge.playIptvChannelOnCar(channel)
@@ -463,6 +537,91 @@ class PhoneRemoteActivity : AppCompatActivity() {
         }
     }
 
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun createNetflixWebView(): WebView {
+        return WebView(this).apply {
+            setBackgroundColor(AndroidColor.BLACK)
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                WebViewCompat.addDocumentStartJavaScript(this, WebScripts.DRM_L3_ENFORCER_JS, setOf("*"))
+            }
+            settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                mediaPlaybackRequiresUserGesture = false
+                cacheMode = WebSettings.LOAD_DEFAULT
+                allowFileAccess = false
+                setSupportZoom(true)
+                builtInZoomControls = true
+                displayZoomControls = false
+            }
+            UserAgentManager.applyBrowserIdentity(this, UserAgentProfile.ANDROID_CHROME, desktop = true)
+            CookieManager.getInstance().also { cm ->
+                cm.setAcceptCookie(true)
+                cm.setAcceptThirdPartyCookies(this, true)
+            }
+            addJavascriptInterface(object {
+                @JavascriptInterface
+                fun onVideoSelected(url: String) {
+                    runOnUiThread {
+                        if (shouldCastNetflixToCarNow()) {
+                            castUrlToCar(url)
+                        }
+                    }
+                }
+            }, YouTubeCarEnhancer.PHONE_REMOTE_BRIDGE_NAME)
+
+            webChromeClient = object : WebChromeClient() {
+                override fun onPermissionRequest(request: PermissionRequest?) {
+                    if (request == null) return
+                    val grantable = request.resources
+                        .filter { it == PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID }
+                        .toTypedArray()
+                    if (grantable.isNotEmpty()) {
+                        post { request.grant(grantable) }
+                    } else {
+                        request.deny()
+                    }
+                }
+            }
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                    val url = request.url?.toString().orEmpty()
+                    if (shouldCastNetflixToCarNow() && CarPlaybackBridge.isNetflixWatchUrl(url)) {
+                        castUrlToCar(url)
+                        return true
+                    }
+                    val scheme = request.url?.scheme?.lowercase()
+                    return scheme != "http" && scheme != "https"
+                }
+
+                override fun onPageFinished(view: WebView, url: String?) {
+                    super.onPageFinished(view, url)
+                    if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                        view.evaluateJavascript(WebScripts.DRM_L3_ENFORCER_JS, null)
+                    }
+                    view.evaluateJavascript(NetflixCarEnhancer.PHONE_NETFLIX_REMOTE_SCRIPT, null)
+                    view.evaluateJavascript(
+                        YouTubeCarEnhancer.setPhoneAutoCastScript(shouldCastNetflixToCarNow()),
+                        null
+                    )
+                    if (selectedTab != RemoteTab.NETFLIX ||
+                        localPreviewChannel != null ||
+                        !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                    ) {
+                        suspendNetflixWebView()
+                    }
+                }
+            }
+            loadUrl(CarPlaybackBridge.NETFLIX_HOME_URL)
+        }.also {
+            netflixWebView = it
+        }
+    }
+
     @Composable
     private fun PhoneRemoteScreen() {
         val isCarConnected by CarPlaybackBridge.isCarSessionActive.collectAsState()
@@ -492,22 +651,40 @@ class PhoneRemoteActivity : AppCompatActivity() {
                 autoCastEnabled = autoCastEnabled,
                 onSelectTab = { nextTab ->
                     selectedTab = nextTab
-                    if (nextTab == RemoteTab.YOUTUBE) {
-                        localPreviewChannel = null
-                        resumePhoneWebView()
-                    } else {
-                        suspendPhoneWebView()
+                    when (nextTab) {
+                        RemoteTab.YOUTUBE -> {
+                            localPreviewChannel = null
+                            suspendNetflixWebView()
+                            resumePhoneWebView()
+                        }
+                        RemoteTab.NETFLIX -> {
+                            localPreviewChannel = null
+                            hasInitializedNetflix = true
+                            suspendPhoneWebView()
+                            resumeNetflixWebView()
+                        }
+                        RemoteTab.TV -> {
+                            suspendPhoneWebView()
+                            suspendNetflixWebView()
+                        }
                     }
                 },
                 onBack = {
-                    val wv = remoteWebView
+                    val wv = if (selectedTab == RemoteTab.NETFLIX) netflixWebView else remoteWebView
                     if (wv != null && wv.canGoBack()) wv.goBack()
                 },
-                onHome = { remoteWebView?.loadUrl(CarPlaybackBridge.YOUTUBE_HOME_URL) },
+                onHome = {
+                    if (selectedTab == RemoteTab.NETFLIX) {
+                        netflixWebView?.loadUrl(CarPlaybackBridge.NETFLIX_HOME_URL)
+                    } else {
+                        remoteWebView?.loadUrl(CarPlaybackBridge.YOUTUBE_HOME_URL)
+                    }
+                },
                 onToggleAutoCast = ::toggleAutoCast,
                 onAddM3u = { openAddM3uSignal++ },
                 onOpenSetupGuide = {
                     suspendPhoneWebView()
+                    suspendNetflixWebView()
                     refreshOnboardingStatus()
                     showOnboarding = true
                 }
@@ -563,6 +740,13 @@ class PhoneRemoteActivity : AppCompatActivity() {
                     factory = { createRemoteWebView() },
                     modifier = Modifier.fillMaxSize()
                 )
+
+                if (hasInitializedNetflix || selectedTab == RemoteTab.NETFLIX) {
+                    AndroidView(
+                        factory = { createNetflixWebView() },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
 
                 if (selectedTab == RemoteTab.TV) {
                     PhoneIptvScreen(
@@ -670,13 +854,19 @@ class PhoneRemoteActivity : AppCompatActivity() {
                         .padding(3.dp)
                 ) {
                     TabPill(
-                        label = "YouTube",
+                        label = "YT",
                         icon = Icons.Rounded.PlayArrow,
                         selected = selectedTab == RemoteTab.YOUTUBE,
                         onClick = { onSelectTab(RemoteTab.YOUTUBE) }
                     )
                     TabPill(
-                        label = "Live TV",
+                        label = "Netflix",
+                        icon = Icons.Rounded.Movie,
+                        selected = selectedTab == RemoteTab.NETFLIX,
+                        onClick = { onSelectTab(RemoteTab.NETFLIX) }
+                    )
+                    TabPill(
+                        label = "TV",
                         icon = Icons.Rounded.LiveTv,
                         selected = selectedTab == RemoteTab.TV,
                         onClick = { onSelectTab(RemoteTab.TV) }
@@ -685,7 +875,7 @@ class PhoneRemoteActivity : AppCompatActivity() {
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (selectedTab == RemoteTab.YOUTUBE) {
+                if (selectedTab == RemoteTab.YOUTUBE || selectedTab == RemoteTab.NETFLIX) {
                     IconButton(onClick = onBack, modifier = Modifier.size(34.dp)) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -819,19 +1009,19 @@ class PhoneRemoteActivity : AppCompatActivity() {
                 .clip(CircleShape)
                 .background(if (selected) Color.White else Color.Transparent)
                 .clickable(onClick = onClick)
-                .padding(horizontal = 11.dp, vertical = 6.dp)
+                .padding(horizontal = 8.dp, vertical = 5.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = if (selected) Color.Black else Color.White.copy(alpha = 0.65f),
-                modifier = Modifier.size(15.dp)
+                modifier = Modifier.size(14.dp)
             )
-            Spacer(Modifier.width(5.dp))
+            Spacer(Modifier.width(4.dp))
             Text(
                 text = label,
                 color = if (selected) Color.Black else Color.White.copy(alpha = 0.78f),
-                fontSize = 12.sp,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold
             )
         }

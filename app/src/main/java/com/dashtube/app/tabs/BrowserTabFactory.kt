@@ -143,6 +143,7 @@ object BrowserTabFactory {
                             isMuted = obj.optBoolean("isMuted"),
                             isWatchPage = obj.optBoolean("isWatchPage"),
                             isTheaterMode = obj.optBoolean("isTheaterMode"),
+                            isNetflixMode = obj.optBoolean("isNetflixMode"),
                             currentTimeSeconds = obj.optInt("currentTimeSeconds"),
                             durationSeconds = obj.optInt("durationSeconds")
                         )

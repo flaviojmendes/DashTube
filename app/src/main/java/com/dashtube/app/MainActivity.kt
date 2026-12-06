@@ -34,6 +34,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.core.view.isVisible
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.color.DynamicColors
 import com.dashtube.app.AppConstants.REQUEST_CODE_POST_NOTIFICATIONS
@@ -45,12 +46,15 @@ import com.dashtube.app.databinding.ActivityMainBinding
 import com.dashtube.app.iptv.IptvChannel
 import com.dashtube.app.iptv.IptvPlayerController
 import com.dashtube.app.iptv.IptvRepository
+import com.dashtube.app.iptv.SharedIptvEngine
 import com.dashtube.app.main.BrowserManagers
 import com.dashtube.app.main.FreeDroidWarnHelper
 import com.dashtube.app.main.MainActivityBackPressHandler
 import com.dashtube.app.main.MainActivityCallbackFactory
 import com.dashtube.app.main.MenuFabController
 import com.dashtube.app.main.WebViewWarmupHelper
+import com.dashtube.app.media.DashTubeMediaService
+import com.dashtube.app.media.ResumeSessionStore
 import com.dashtube.app.model.QuickActionButtonMode
 import com.dashtube.app.remote.PhoneRemoteActivity
 import com.dashtube.app.service.CarProjectionForegroundService
@@ -174,6 +178,7 @@ class MainActivity : AppCompatActivity(), MainActivityCallbackFactory.CallbackHo
     }
 
     private var redirectedToPhoneHub: Boolean = false
+    private var hasAttemptedResumeOnPark: Boolean = false
 
     override fun attachBaseContext(newBase: Context?) {
         val scaled = newBase?.let { BrowserPreferences.createScaledContext(it) }
@@ -210,8 +215,10 @@ class MainActivity : AppCompatActivity(), MainActivityCallbackFactory.CallbackHo
         setupIptvOverlay()
         setupBackPressHandling()
         observeCarRemoteCommands()
+        observeSharedIptvState()
         lifecycleScope.launch {
             IptvRepository.ensureLoaded(this@MainActivity)
+            attemptResumeOnParkIfNeeded()
         }
 
         managers.permissionManager.ensureNotificationPermissionIfNeeded(REQUEST_CODE_POST_NOTIFICATIONS)
@@ -237,16 +244,27 @@ class MainActivity : AppCompatActivity(), MainActivityCallbackFactory.CallbackHo
         if (DisplayContextHelper.isCarOrSecondaryDisplay(this)) {
             CarProjectionForegroundService.startIfAllowed(this)
         }
-        if (iptvPlayerController.isActive) {
-            iptvPlayerController.onResume()
-        } else {
-            webView?.onResume()
-        }
-        CarPlaybackBridge.consumePendingIptvChannel()?.let { pendingChannel ->
-            playIptvChannel(pendingChannel)
-        } ?: CarPlaybackBridge.consumePendingVideoUrl()?.let { pendingUrl ->
-            exitIptvToYouTube()
-            managers.navigationManager.loadUrlFromIntent(pendingUrl)
+        val pendingIptv = CarPlaybackBridge.consumePendingIptvChannel()
+        val pendingVideo = CarPlaybackBridge.consumePendingVideoUrl()
+        when {
+            pendingIptv != null -> {
+                hasAttemptedResumeOnPark = true
+                playIptvChannel(pendingIptv)
+            }
+            pendingVideo != null -> {
+                hasAttemptedResumeOnPark = true
+                exitIptvToYouTube()
+                managers.navigationManager.loadUrlFromIntent(pendingVideo)
+            }
+            SharedIptvEngine.isActive -> {
+                // Re-attach video surface seamlessly after driving audio-only continuation.
+                hasAttemptedResumeOnPark = true
+                suspendYouTubeWebViews(hideViews = true)
+                iptvPlayerController.attachActiveSessionIfRunning()
+            }
+            else -> {
+                webView?.onResume()
+            }
         }
     }
 
@@ -254,8 +272,8 @@ class MainActivity : AppCompatActivity(), MainActivityCallbackFactory.CallbackHo
         super.onResume()
         if (redirectedToPhoneHub) return
         activeDisplayId = DisplayContextHelper.getDisplayId(this)
-        if (iptvPlayerController.isActive) {
-            iptvPlayerController.onResume()
+        if (SharedIptvEngine.isActive) {
+            iptvPlayerController.attachActiveSessionIfRunning()
         } else {
             webView?.onResume()
         }
@@ -274,9 +292,10 @@ class MainActivity : AppCompatActivity(), MainActivityCallbackFactory.CallbackHo
             return
         }
         managers.tabManager.persistTabSession()
+        persistResumeSessionSnapshot()
         // On secondary/car displays (Android Auto), locking or interacting with the phone screen
         // can trigger onPause() while this Activity remains visible on the car head unit.
-        // Defer WebView/IPTV pause and fullscreen exit to onStop() when running on a car display.
+        // Defer surface detach / pause to onStop() when running on a car display.
         if (!DisplayContextHelper.isCarOrSecondaryDisplay(this)) {
             managers.uiManager.exitFullscreen()
             suspendYouTubeWebViews(hideViews = false)
@@ -291,10 +310,37 @@ class MainActivity : AppCompatActivity(), MainActivityCallbackFactory.CallbackHo
             return
         }
         managers.tabManager.persistTabSession()
+        persistResumeSessionSnapshot()
         managers.uiManager.exitFullscreen()
-        suspendYouTubeWebViews(hideViews = false)
-        iptvPlayerController.onPause()
-        if (isFinishing || !DisplayContextHelper.isCarOrSecondaryDisplay(this)) {
+
+        val onCarDisplay = DisplayContextHelper.isCarOrSecondaryDisplay(this)
+        if (onCarDisplay && !isFinishing) {
+            when {
+                SharedIptvEngine.isActive -> {
+                    // Vehicle started moving or switched to another car screen: detach video
+                    // surface while keeping IPTV audio streaming via DashTubeMediaService.
+                    iptvPlayerController.detachSurfaceForBackgroundAudio()
+                    DashTubeMediaService.startForPlayback(this)
+                }
+                shouldContinueYouTubeAudioInBackground() -> {
+                    // Keep active YouTube watch tab audio running with MediaSession controls
+                    // while pausing any inactive background tabs.
+                    suspendInactiveYouTubeTabsOnly()
+                    DashTubeMediaService.startForPlayback(this)
+                }
+                else -> {
+                    suspendYouTubeWebViews(hideViews = false)
+                    DashTubeMediaService.stopIfIdle(this)
+                }
+            }
+        } else {
+            suspendYouTubeWebViews(hideViews = false)
+            if (isFinishing) {
+                iptvPlayerController.stopAndHide()
+                DashTubeMediaService.stopIfIdle(this)
+            } else {
+                iptvPlayerController.onPause()
+            }
             CarPlaybackBridge.setCarSessionActive(false)
             CarProjectionForegroundService.stop(this)
         }
@@ -325,7 +371,10 @@ class MainActivity : AppCompatActivity(), MainActivityCallbackFactory.CallbackHo
         CarPlaybackBridge.setCarSessionActive(false)
         unregisterDisplayListenerIfNeeded()
         CarProjectionForegroundService.stop(this)
-        iptvPlayerController.release()
+        iptvPlayerController.detachAndCleanupViews()
+        if (isFinishing && !SharedIptvEngine.isActive) {
+            DashTubeMediaService.stopIfIdle(this)
+        }
         menuFabController.cleanup()
         managers.uiManager.exitFullscreen()
         managers.startPageManager.onDestroy()
@@ -385,6 +434,67 @@ class MainActivity : AppCompatActivity(), MainActivityCallbackFactory.CallbackHo
         binding.iptvSheetComposeView.bringToFront()
     }
 
+    private fun shouldContinueYouTubeAudioInBackground(): Boolean {
+        val state = CarPlaybackBridge.playbackState.value
+        return !state.isIptvMode && state.isWatchPage && state.isPlaying
+    }
+
+    private fun suspendInactiveYouTubeTabsOnly() {
+        if (!::binding.isInitialized) return
+        val active = webView
+        managers.tabManager.browserTabs.forEach { tab ->
+            if (tab.webView !== active) {
+                tab.webView.evaluateJavascript(YouTubeCarEnhancer.PAUSE_ALL_MEDIA_SCRIPT, null)
+                tab.webView.onPause()
+            }
+        }
+    }
+
+    private fun persistResumeSessionSnapshot() {
+        if (SharedIptvEngine.isActive) {
+            SharedIptvEngine.currentChannel?.let { ch ->
+                ResumeSessionStore.saveIptv(this, ch.streamUrl, ch.name)
+            }
+            return
+        }
+        val state = CarPlaybackBridge.playbackState.value
+        if (!state.isIptvMode && state.isWatchPage && state.videoUrl.isNotBlank()) {
+            ResumeSessionStore.saveYouTube(this, state.videoUrl, state.title, state.currentTimeSeconds)
+        }
+    }
+
+    private fun attemptResumeOnParkIfNeeded() {
+        if (hasAttemptedResumeOnPark || redirectedToPhoneHub) return
+        hasAttemptedResumeOnPark = true
+        if (SharedIptvEngine.isActive) return
+        if (managers.navigationManager.extractBrowsableUrl(intent) != null) return
+
+        when (val resume = ResumeSessionStore.loadRecent(this)) {
+            is ResumeSessionStore.ResumeTarget.Iptv -> {
+                val ch = IptvRepository.channels.value.firstOrNull { it.streamUrl == resume.streamUrl }
+                    ?: return
+                playIptvChannel(ch)
+            }
+            is ResumeSessionStore.ResumeTarget.YouTube -> {
+                if (!CarPlaybackBridge.isYouTubeVideoUrl(currentUrl)) {
+                    managers.navigationManager.loadUrlFromIntent(resume.watchUrlWithTime)
+                }
+            }
+            null -> Unit
+        }
+    }
+
+    private fun observeSharedIptvState() {
+        lifecycleScope.launch {
+            SharedIptvEngine.uiState.collect { state ->
+                if (!::binding.isInitialized) return@collect
+                if (state.isActive) {
+                    iptvPlayerController.renderState(state)
+                }
+            }
+        }
+    }
+
     private fun suspendYouTubeWebViews(hideViews: Boolean) {
         if (!::binding.isInitialized) return
         managers.tabManager.browserTabs.forEach { tab ->
@@ -411,8 +521,12 @@ class MainActivity : AppCompatActivity(), MainActivityCallbackFactory.CallbackHo
         managers.uiManager.exitFullscreen()
         CarPlaybackBridge.setIptvActive(true)
         suspendYouTubeWebViews(hideViews = true)
-        iptvPlayerController.playChannel(channel)
-        menuFabController.showMenuButtonTemporarily()
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            iptvPlayerController.playChannel(channel)
+            menuFabController.showMenuButtonTemporarily()
+        } else {
+            SharedIptvEngine.playChannel(this, channel)
+        }
     }
 
     private fun exitIptvToYouTube() {

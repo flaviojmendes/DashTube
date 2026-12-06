@@ -244,4 +244,6 @@
     <string name="play_in_car_sent">Playing on car screen</string>
     <string name="play_in_car_queued">Queued for car screen</string>
     <string name="play_in_car_invalid">No valid video URL found</string>
+    <string name="media_service_channel_name">In-Motion Audio Playback</string>
+    <string name="media_service_channel_description">Continues IPTV and YouTube audio playback in Android Auto while driving.</string>
 </resources>

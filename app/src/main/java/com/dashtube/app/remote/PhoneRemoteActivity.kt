@@ -633,6 +633,40 @@ class PhoneRemoteActivity : AppCompatActivity() {
                         }
                     }
                 } else {
+                    if (isCarConnected) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(
+                                    if (autoCastEnabled) Color(0xFFE52D27).copy(alpha = 0.24f)
+                                    else Color.White.copy(alpha = 0.08f)
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = if (autoCastEnabled) Color(0xFFE52D27).copy(alpha = 0.65f)
+                                    else Color.White.copy(alpha = 0.14f),
+                                    shape = CircleShape
+                                )
+                                .clickable(onClick = onToggleAutoCast)
+                                .padding(horizontal = 9.dp, vertical = 5.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (autoCastEnabled) Icons.Rounded.CastConnected else Icons.Rounded.Cast,
+                                contentDescription = null,
+                                tint = if (autoCastEnabled) Color(0xFFFF4E45) else Color.White.copy(alpha = 0.65f),
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = if (autoCastEnabled) "Car" else "Passenger",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Spacer(Modifier.width(6.dp))
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier

@@ -118,5 +118,17 @@ class CarPlaybackBridgeTest {
         assertTrue(CarPlaybackBridge.isNetflixHost("www.netflix.com"))
         assertTrue(CarPlaybackBridge.isNetflixWatchUrl("https://www.netflix.com/watch/80192098"))
         assertFalse(CarPlaybackBridge.isNetflixWatchUrl("https://www.netflix.com/browse"))
+        assertTrue(CarPlaybackBridge.isNetflixAuthUrl("https://www.netflix.com/br/login?nextpage=%2Fbrowse"))
+        assertTrue(CarPlaybackBridge.isNetflixAuthUrl("https://www.netflix.com/clearcookies"))
+        assertFalse(CarPlaybackBridge.isNetflixAuthUrl("https://www.netflix.com/browse"))
+        assertEquals(
+            "https://www.netflix.com/watch/80192098",
+            CarPlaybackBridge.extractNetflixWatchUrlFromDeepLink("nflx://www.netflix.com/watch/80192098?trkid=1")
+        )
+        assertEquals(
+            "https://www.netflix.com/watch/80192098",
+            CarPlaybackBridge.extractNetflixWatchUrlFromDeepLink("intent://www.netflix.com/title/80192098#Intent;scheme=https;end")
+        )
+        assertNull(CarPlaybackBridge.extractNetflixWatchUrlFromDeepLink("https://www.netflix.com/watch/80192098"))
     }
 }

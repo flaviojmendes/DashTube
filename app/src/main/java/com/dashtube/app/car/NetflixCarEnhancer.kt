@@ -198,7 +198,7 @@ object NetflixCarEnhancer {
             if (window.__aabPhoneNetflixInstalled) return;
             window.__aabPhoneNetflixInstalled = true;
             if (typeof window.__aabAutoCastEnabled === 'undefined') {
-                window.__aabAutoCastEnabled = true;
+                window.__aabAutoCastEnabled = false;
             }
             if (typeof window.__aabPhoneSuspended === 'undefined') {
                 window.__aabPhoneSuspended = false;

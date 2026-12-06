@@ -137,11 +137,13 @@ class NavigationManager(
         val scheme = uri.scheme?.lowercase()
         val host = uri.host?.lowercase()
 
-        // Netflix requires a Desktop Chrome User-Agent to serve its HTML5 web player instead of
-        // an unsupported-browser / app-download redirect; restore normal UA when switching back to YouTube.
+        // Netflix uses genuine Chrome-for-Android identity (real WebView Chromium version):
+        // mobile Chrome on login/auth pages so sign-in isn't tripped by platform spoofing,
+        // and Desktop Linux Chrome on browse/watch pages to unlock the HTML5 web player.
         if (CarPlaybackBridge.isNetflixHost(host)) {
-            if (!UserAgentManager.isBrowserIdentityApplied(targetWebView, UserAgentProfile.ANDROID_CHROME, desktop = true)) {
-                UserAgentManager.applyBrowserIdentity(targetWebView, UserAgentProfile.ANDROID_CHROME, desktop = true)
+            val useDesktopForNetflix = !CarPlaybackBridge.isNetflixAuthUrl(navigable)
+            if (!UserAgentManager.isNetflixIdentityApplied(targetWebView, desktop = useDesktopForNetflix)) {
+                UserAgentManager.applyNetflixIdentity(targetWebView, desktop = useDesktopForNetflix)
             }
         } else if (CarPlaybackBridge.isYouTubeHost(host)) {
             val profile = BrowserPreferences.getUserAgentProfile(activity)

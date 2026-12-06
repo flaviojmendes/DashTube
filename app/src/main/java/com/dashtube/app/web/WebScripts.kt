@@ -22,6 +22,7 @@ object WebScripts {
         (function() {
             try {
                 const host = window.location.hostname;
+                const path = (window.location.pathname || '').toLowerCase();
                 if (host && (
                     host === 'youtube.com' || host.endsWith('.youtube.com') ||
                     host === 'googlevideo.com' || host.endsWith('.googlevideo.com') ||
@@ -29,16 +30,21 @@ object WebScripts {
                 )) {
                     return;
                 }
+                if (host && (host === 'netflix.com' || host.endsWith('.netflix.com')) && (
+                    path.includes('/login') || path.includes('/signup') || path.includes('/clearcookies')
+                )) {
+                    return;
+                }
             } catch (_) {}
 
-            if (typeof navigator === 'undefined' || !navigator.requestMediaKeySystemAccess) {
+            const proto = typeof Navigator !== 'undefined' ? Navigator.prototype : null;
+            const target = proto && proto.requestMediaKeySystemAccess ? proto : (typeof navigator !== 'undefined' ? navigator : null);
+            if (!target || !target.requestMediaKeySystemAccess) {
                 return;
             }
+            if (target.requestMediaKeySystemAccess.__l3Wrapped) return;
 
-            const patchKey = typeof Symbol !== 'undefined' && Symbol.for ? Symbol.for('__aab_drm_l3_enforced__') : '__aab_drm_l3_enforced__';
-            if (navigator[patchKey]) return;
-
-            const originalRequest = navigator.requestMediaKeySystemAccess;
+            const originalRequest = target.requestMediaKeySystemAccess;
             const patchedRequest = function requestMediaKeySystemAccess(keySystem, configs) {
                 if (keySystem === 'com.widevine.alpha' && configs) {
                     try {
@@ -64,32 +70,32 @@ object WebScripts {
                             }
                             return newConfig;
                         });
-                        return originalRequest.call(navigator, keySystem, newConfigs).catch(function() {
-                            return originalRequest.call(navigator, keySystem, configs);
-                        });
+                        return originalRequest.call(this, keySystem, newConfigs).catch(function() {
+                            return originalRequest.call(this, keySystem, configs);
+                        }.bind(this));
                     } catch (_) {
-                        return originalRequest.call(navigator, keySystem, configs);
+                        return originalRequest.call(this, keySystem, configs);
                     }
                 }
-                return originalRequest.call(navigator, keySystem, configs);
+                return originalRequest.call(this, keySystem, configs);
             };
 
             try {
                 Object.defineProperty(patchedRequest, 'name', { value: 'requestMediaKeySystemAccess' });
+                Object.defineProperty(patchedRequest, '__l3Wrapped', { value: true, enumerable: false });
                 patchedRequest.toString = function() {
                     return 'function requestMediaKeySystemAccess() { [native code] }';
                 };
             } catch (_) {}
 
             try {
-                Object.defineProperty(navigator, patchKey, { value: true, enumerable: false, configurable: false });
-                Object.defineProperty(navigator, 'requestMediaKeySystemAccess', {
+                Object.defineProperty(target, 'requestMediaKeySystemAccess', {
                     value: patchedRequest,
                     writable: true,
                     configurable: true
                 });
             } catch (_) {
-                navigator.requestMediaKeySystemAccess = patchedRequest;
+                target.requestMediaKeySystemAccess = patchedRequest;
             }
         })();
     """.trimIndent()

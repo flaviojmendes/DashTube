@@ -43,6 +43,21 @@ class BrowserWebViewClient(
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         val uri = request.url
+        val urlStr = uri?.toString().orEmpty()
+        val deepLinkWatch = CarPlaybackBridge.extractNetflixWatchUrlFromDeepLink(urlStr)
+        if (deepLinkWatch != null) {
+            UserAgentManager.applyNetflixIdentity(view, desktop = true)
+            view.loadUrl(deepLinkWatch)
+            return true
+        }
+        if (CarPlaybackBridge.isNetflixHost(uri?.host)) {
+            val needDesktop = !CarPlaybackBridge.isNetflixAuthUrl(urlStr)
+            if (!UserAgentManager.isNetflixIdentityApplied(view, desktop = needDesktop)) {
+                UserAgentManager.applyNetflixIdentity(view, desktop = needDesktop)
+                view.loadUrl(urlStr)
+                return true
+            }
+        }
         if (CleartextNavigationHandler.handleCleartextIfNeeded(view, uri, callbacks, onPageStart = false)) {
             return true
         }
@@ -82,7 +97,10 @@ class BrowserWebViewClient(
             view.evaluateJavascript(YouTubeCarEnhancer.PAUSE_ALL_MEDIA_SCRIPT, null)
             view.onPause()
         } else if (CarPlaybackBridge.isNetflixHost(host)) {
-            view.evaluateJavascript(NetflixCarEnhancer.CAR_NETFLIX_SCRIPT, null)
+            android.webkit.CookieManager.getInstance().flush()
+            if (!CarPlaybackBridge.isNetflixAuthUrl(url)) {
+                view.evaluateJavascript(NetflixCarEnhancer.CAR_NETFLIX_SCRIPT, null)
+            }
         } else if (CarPlaybackBridge.isYouTubeHost(host)) {
             view.evaluateJavascript(YouTubeCarEnhancer.CAR_YOUTUBE_SCRIPT, null)
         }

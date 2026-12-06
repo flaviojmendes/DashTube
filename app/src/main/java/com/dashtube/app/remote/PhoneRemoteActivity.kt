@@ -14,6 +14,7 @@ import android.content.pm.PackageManager
 import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.os.Bundle
+import android.os.Message
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.View
@@ -73,6 +74,7 @@ import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
@@ -108,7 +110,6 @@ import com.dashtube.app.car.NetflixCarEnhancer
 import com.dashtube.app.car.YouTubeCarEnhancer
 import com.dashtube.app.iptv.IptvChannel
 import com.dashtube.app.iptv.IptvRepository
-import com.dashtube.app.model.UserAgentProfile
 import com.dashtube.app.onboarding.OnboardingPreferences
 import com.dashtube.app.onboarding.OnboardingScreen
 import com.dashtube.app.onboarding.OnboardingStatus
@@ -548,9 +549,15 @@ class PhoneRemoteActivity : AppCompatActivity() {
             if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                 WebViewCompat.addDocumentStartJavaScript(this, WebScripts.DRM_L3_ENFORCER_JS, setOf("*"))
             }
+            @Suppress("DEPRECATION")
             settings.apply {
                 javaScriptEnabled = true
                 domStorageEnabled = true
+                databaseEnabled = true
+                allowContentAccess = true
+                javaScriptCanOpenWindowsAutomatically = true
+                setSupportMultipleWindows(true)
+                mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                 mediaPlaybackRequiresUserGesture = false
                 cacheMode = WebSettings.LOAD_DEFAULT
                 allowFileAccess = false
@@ -558,7 +565,11 @@ class PhoneRemoteActivity : AppCompatActivity() {
                 builtInZoomControls = true
                 displayZoomControls = false
             }
-            UserAgentManager.applyBrowserIdentity(this, UserAgentProfile.ANDROID_CHROME, desktop = true)
+            // Start with genuine Mobile Android Chrome identity (real device Chromium version,
+            // no "; wv" token, no spoofed Windows platform) so Netflix sign-in and phone browsing
+            // pass Netflix's auth checks cleanly. Automatically promotes to Desktop Linux Chrome
+            // only when opening a /watch/ URL locally on the phone.
+            UserAgentManager.applyNetflixIdentity(this, desktop = false)
             CookieManager.getInstance().also { cm ->
                 cm.setAcceptCookie(true)
                 cm.setAcceptThirdPartyCookies(this, true)
@@ -586,12 +597,68 @@ class PhoneRemoteActivity : AppCompatActivity() {
                         request.deny()
                     }
                 }
+
+                override fun onCreateWindow(
+                    view: WebView?,
+                    isDialog: Boolean,
+                    isUserGesture: Boolean,
+                    resultMsg: Message?
+                ): Boolean {
+                    val hostView = view ?: return false
+                    val popupUrl = hostView.hitTestResult?.extra
+                    if (!popupUrl.isNullOrBlank()) {
+                        hostView.loadUrl(popupUrl)
+                        return true
+                    }
+                    val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                    val tempWebView = WebView(hostView.context).apply {
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(
+                                popupView: WebView,
+                                request: WebResourceRequest
+                            ): Boolean {
+                                val target = request.url?.toString().orEmpty()
+                                if (target.startsWith("http://") || target.startsWith("https://")) {
+                                    hostView.loadUrl(target)
+                                }
+                                popupView.destroy()
+                                return true
+                            }
+                        }
+                    }
+                    transport.webView = tempWebView
+                    resultMsg.sendToTarget()
+                    return true
+                }
             }
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     val url = request.url?.toString().orEmpty()
-                    if (shouldCastNetflixToCarNow() && CarPlaybackBridge.isNetflixWatchUrl(url)) {
-                        castUrlToCar(url)
+                    val deepLinkWatchUrl = CarPlaybackBridge.extractNetflixWatchUrlFromDeepLink(url)
+                    if (deepLinkWatchUrl != null) {
+                        if (shouldCastNetflixToCarNow()) {
+                            castUrlToCar(deepLinkWatchUrl)
+                        } else {
+                            UserAgentManager.applyNetflixIdentity(view, desktop = true)
+                            view.loadUrl(deepLinkWatchUrl)
+                        }
+                        return true
+                    }
+                    if (CarPlaybackBridge.isNetflixWatchUrl(url)) {
+                        if (shouldCastNetflixToCarNow()) {
+                            castUrlToCar(url)
+                            return true
+                        }
+                        if (!UserAgentManager.isNetflixIdentityApplied(view, desktop = true)) {
+                            UserAgentManager.applyNetflixIdentity(view, desktop = true)
+                            view.loadUrl(url)
+                            return true
+                        }
+                    } else if (CarPlaybackBridge.isNetflixAuthUrl(url) &&
+                        !UserAgentManager.isNetflixIdentityApplied(view, desktop = false)
+                    ) {
+                        UserAgentManager.applyNetflixIdentity(view, desktop = false)
+                        view.loadUrl(url)
                         return true
                     }
                     val scheme = request.url?.scheme?.lowercase()
@@ -600,14 +667,17 @@ class PhoneRemoteActivity : AppCompatActivity() {
 
                 override fun onPageFinished(view: WebView, url: String?) {
                     super.onPageFinished(view, url)
-                    if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-                        view.evaluateJavascript(WebScripts.DRM_L3_ENFORCER_JS, null)
+                    CookieManager.getInstance().flush()
+                    if (!CarPlaybackBridge.isNetflixAuthUrl(url)) {
+                        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                            view.evaluateJavascript(WebScripts.DRM_L3_ENFORCER_JS, null)
+                        }
+                        view.evaluateJavascript(NetflixCarEnhancer.PHONE_NETFLIX_REMOTE_SCRIPT, null)
+                        view.evaluateJavascript(
+                            YouTubeCarEnhancer.setPhoneAutoCastScript(shouldCastNetflixToCarNow()),
+                            null
+                        )
                     }
-                    view.evaluateJavascript(NetflixCarEnhancer.PHONE_NETFLIX_REMOTE_SCRIPT, null)
-                    view.evaluateJavascript(
-                        YouTubeCarEnhancer.setPhoneAutoCastScript(shouldCastNetflixToCarNow()),
-                        null
-                    )
                     if (selectedTab != RemoteTab.NETFLIX ||
                         localPreviewChannel != null ||
                         !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
@@ -620,6 +690,14 @@ class PhoneRemoteActivity : AppCompatActivity() {
         }.also {
             netflixWebView = it
         }
+    }
+
+    private fun resetNetflixSession() {
+        val wv = netflixWebView ?: return
+        wv.clearCache(true)
+        UserAgentManager.applyNetflixIdentity(wv, desktop = false)
+        wv.loadUrl(CarPlaybackBridge.NETFLIX_CLEAR_COOKIES_URL)
+        showFeedback("Resetting Netflix session...")
     }
 
     @Composable
@@ -675,11 +753,15 @@ class PhoneRemoteActivity : AppCompatActivity() {
                 },
                 onHome = {
                     if (selectedTab == RemoteTab.NETFLIX) {
-                        netflixWebView?.loadUrl(CarPlaybackBridge.NETFLIX_HOME_URL)
+                        netflixWebView?.let { wv ->
+                            UserAgentManager.applyNetflixIdentity(wv, desktop = false)
+                            wv.loadUrl(CarPlaybackBridge.NETFLIX_HOME_URL)
+                        }
                     } else {
                         remoteWebView?.loadUrl(CarPlaybackBridge.YOUTUBE_HOME_URL)
                     }
                 },
+                onResetNetflixSession = ::resetNetflixSession,
                 onToggleAutoCast = ::toggleAutoCast,
                 onAddM3u = { openAddM3uSignal++ },
                 onOpenSetupGuide = {
@@ -823,6 +905,7 @@ class PhoneRemoteActivity : AppCompatActivity() {
         onSelectTab: (RemoteTab) -> Unit,
         onBack: () -> Unit,
         onHome: () -> Unit,
+        onResetNetflixSession: () -> Unit,
         onToggleAutoCast: () -> Unit,
         onAddM3u: () -> Unit,
         onOpenSetupGuide: () -> Unit
@@ -887,10 +970,20 @@ class PhoneRemoteActivity : AppCompatActivity() {
                     IconButton(onClick = onHome, modifier = Modifier.size(34.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.Home,
-                            contentDescription = "YouTube Home",
+                            contentDescription = if (selectedTab == RemoteTab.NETFLIX) "Netflix Home" else "YouTube Home",
                             tint = Color.White.copy(alpha = 0.8f),
                             modifier = Modifier.size(19.dp)
                         )
+                    }
+                    if (selectedTab == RemoteTab.NETFLIX) {
+                        IconButton(onClick = onResetNetflixSession, modifier = Modifier.size(34.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Reset Netflix session",
+                                tint = Color.White.copy(alpha = 0.72f),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                     if (isCarConnected) {
                         Spacer(Modifier.width(4.dp))

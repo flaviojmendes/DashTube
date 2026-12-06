@@ -39,6 +39,7 @@ object CarPlaybackBridge {
 
     const val YOUTUBE_HOME_URL = "https://m.youtube.com/"
     const val NETFLIX_HOME_URL = "https://www.netflix.com/browse"
+    const val NETFLIX_CLEAR_COOKIES_URL = "https://www.netflix.com/clearcookies"
 
     data class CarPlaybackState(
         val title: String = "",
@@ -219,6 +220,31 @@ object CarPlaybackBridge {
         val segments = uri.rawPath.orEmpty().split('/').filter { it.isNotBlank() }
         return segments.firstOrNull()?.lowercase() == "watch" &&
             segments.getOrNull(1)?.all { it.isDigit() } == true
+    }
+
+    fun isNetflixAuthUrl(rawUrl: String?): Boolean {
+        if (rawUrl.isNullOrBlank()) return false
+        val uri = runCatching { URI(rawUrl.trim()) }.getOrNull() ?: return false
+        if (!isNetflixHost(uri.host)) return false
+        val path = uri.rawPath.orEmpty().lowercase()
+        return path.contains("/login") ||
+            path.contains("/signup") ||
+            path.contains("/clearcookies") ||
+            path.contains("/loginhelp")
+    }
+
+    /**
+     * Extracts a canonical `https://www.netflix.com/watch/<id>` URL when Netflix mobile web tries
+     * to hand off playback via `nflx://` or `intent://` deep links.
+     */
+    fun extractNetflixWatchUrlFromDeepLink(rawUrl: String?): String? {
+        if (rawUrl.isNullOrBlank()) return null
+        val lower = rawUrl.lowercase()
+        if (!lower.startsWith("nflx://") && !lower.startsWith("intent://")) return null
+        if (!lower.contains("netflix")) return null
+        val match = Regex("""/(?:watch|title)/(\d{4,16})""", RegexOption.IGNORE_CASE).find(rawUrl)
+        val id = match?.groupValues?.getOrNull(1) ?: return null
+        return "https://www.netflix.com/watch/$id"
     }
 
     fun isYouTubeVideoUrl(rawUrl: String?): Boolean {

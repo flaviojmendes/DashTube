@@ -39,6 +39,7 @@ import com.dashtube.app.tabs.TabManager
 import com.dashtube.app.ui.compose.screens.share.QrViews
 import com.dashtube.app.ui.compose.screens.version.VersionFetcher
 import com.dashtube.app.ui.compose.screens.version.VersionViews
+import com.dashtube.app.update.InAppUpdater
 import kotlinx.coroutines.launch
 
 class OverlayManager(
@@ -118,7 +119,28 @@ class OverlayManager(
             releaseUrlState = releaseUrlState,
             animateEnterProvider = { true },
             onOpenRelease = { url ->
-                uiManager.openUriExternally(Uri.parse(url))
+                val tag = latestVersionState.value.orEmpty()
+                val release = VersionFetcher.ReleaseInfo(
+                    tagName = tag.ifBlank { "latest" },
+                    htmlUrl = url,
+                    apkDownloadUrl = url.takeIf { it.endsWith(".apk", ignoreCase = true) }
+                )
+                activity.lifecycleScope.launch {
+                    Toast.makeText(activity, "Downloading update...", Toast.LENGTH_SHORT).show()
+                    when (val res = InAppUpdater.downloadAndInstall(activity, release)) {
+                        InAppUpdater.InstallOutcome.InstallerLaunched -> Unit
+                        InAppUpdater.InstallOutcome.PermissionRequested -> {
+                            Toast.makeText(
+                                activity,
+                                "Allow 'Install unknown apps' for DashTube, then tap Update again.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                        is InAppUpdater.InstallOutcome.Failed -> {
+                            Toast.makeText(activity, res.message, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
             },
             onClose = {
                 if (isVersionOpenedFromMenu) returnVersionToMenu() else hideCheckLatestView()

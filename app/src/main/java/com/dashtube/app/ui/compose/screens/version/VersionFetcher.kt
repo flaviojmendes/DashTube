@@ -37,7 +37,7 @@ object VersionFetcher {
         return runCatching {
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@use null
-                val body = response.body?.string().orEmpty()
+                val body = response.body.string()
                 if (body.isBlank()) return@use null
                 val json = JSONObject(body)
                 val tag = json.optString("tag_name").trim()

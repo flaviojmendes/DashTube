@@ -122,6 +122,8 @@ class PhoneRemoteActivity : AppCompatActivity() {
     private var feedbackCounter by mutableIntStateOf(0)
     private var availableUpdate by mutableStateOf<VersionFetcher.ReleaseInfo?>(null)
     private var isDownloadingUpdate by mutableStateOf(false)
+    private var updateDownloadPercent by mutableIntStateOf(0)
+    private var resumeUpdateAfterPermissionGrant: Boolean = false
 
     private val importM3uFileLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -177,6 +179,10 @@ class PhoneRemoteActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (resumeUpdateAfterPermissionGrant && packageManager.canRequestPackageInstalls()) {
+            resumeUpdateAfterPermissionGrant = false
+            availableUpdate?.let { startInAppUpdate(it) }
+        }
         if (selectedTab == RemoteTab.YOUTUBE && localPreviewChannel == null) {
             resumePhoneWebView()
         } else {
@@ -208,6 +214,32 @@ class PhoneRemoteActivity : AppCompatActivity() {
     private fun showFeedback(message: String) {
         feedbackBannerText = message
         feedbackCounter++
+    }
+
+    private fun startInAppUpdate(release: VersionFetcher.ReleaseInfo) {
+        if (isDownloadingUpdate) return
+        lifecycleScope.launch {
+            isDownloadingUpdate = true
+            updateDownloadPercent = 0
+            val outcome = InAppUpdater.downloadAndInstall(
+                context = this@PhoneRemoteActivity,
+                release = release,
+                onProgress = { pct -> updateDownloadPercent = pct }
+            )
+            isDownloadingUpdate = false
+            when (outcome) {
+                InAppUpdater.InstallOutcome.InstallerLaunched -> {
+                    showFeedback("Installing DashTube ${release.tagName}...")
+                }
+                InAppUpdater.InstallOutcome.PermissionRequested -> {
+                    resumeUpdateAfterPermissionGrant = true
+                    showFeedback("Allow 'Install unknown apps' to finish update")
+                }
+                is InAppUpdater.InstallOutcome.Failed -> {
+                    showFeedback(outcome.message)
+                }
+            }
+        }
     }
 
     private fun shouldCastToCarNow(): Boolean =
@@ -387,21 +419,17 @@ class PhoneRemoteActivity : AppCompatActivity() {
                         .fillMaxWidth()
                         .background(Color(0xFF151922))
                         .clickable(enabled = !isDownloadingUpdate) {
-                            lifecycleScope.launch {
-                                isDownloadingUpdate = true
-                                showFeedback("Downloading DashTube ${pendingUpdate.tagName}...")
-                                val res = InAppUpdater.downloadAndInstall(this@PhoneRemoteActivity, pendingUpdate)
-                                isDownloadingUpdate = false
-                                res.onFailure { err ->
-                                    showFeedback(err.message ?: "Update download failed")
-                                }
-                            }
+                            startInAppUpdate(pendingUpdate)
                         }
                         .padding(horizontal = 14.dp, vertical = 8.dp)
                 ) {
                     Text(
                         text = if (isDownloadingUpdate) {
-                            "Downloading update ${pendingUpdate.tagName}..."
+                            if (updateDownloadPercent > 0) {
+                                "Downloading ${pendingUpdate.tagName}... $updateDownloadPercent%"
+                            } else {
+                                "Downloading ${pendingUpdate.tagName}..."
+                            }
                         } else {
                             "Update available (${pendingUpdate.tagName}) — Tap to install"
                         },

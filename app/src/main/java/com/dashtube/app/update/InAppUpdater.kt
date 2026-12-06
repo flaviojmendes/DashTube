@@ -22,11 +22,18 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 
 /**
- * Lightweight in-app OTA updater backed by GitHub Releases.
- * Checks for a newer signed APK release, downloads it into app cache, and launches
- * Android's system package installer via [FileProvider].
+ * Self-contained built-in OTA updater backed directly by GitHub Releases.
+ * Requires zero third-party updater apps: checks for a newer signed APK release,
+ * streams it to app cache with progress reporting, and invokes Android's system
+ * package installer via [FileProvider].
  */
 object InAppUpdater {
+
+    sealed class InstallOutcome {
+        data object InstallerLaunched : InstallOutcome()
+        data object PermissionRequested : InstallOutcome()
+        data class Failed(val message: String) : InstallOutcome()
+    }
 
     private val downloadClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -45,14 +52,15 @@ object InAppUpdater {
 
     suspend fun downloadAndInstall(
         context: Context,
-        release: VersionFetcher.ReleaseInfo
-    ): Result<Unit> = withContext(Dispatchers.IO) {
+        release: VersionFetcher.ReleaseInfo,
+        onProgress: (Int) -> Unit = {}
+    ): InstallOutcome = withContext(Dispatchers.IO) {
         val downloadUrl = release.apkDownloadUrl
         if (downloadUrl.isNullOrBlank()) {
             withContext(Dispatchers.Main) {
                 openFallbackUrl(context, release.htmlUrl)
             }
-            return@withContext Result.success(Unit)
+            return@withContext InstallOutcome.InstallerLaunched
         }
 
         if (!context.packageManager.canRequestPackageInstalls()) {
@@ -63,14 +71,16 @@ object InAppUpdater {
                 ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 runCatching { context.startActivity(settingsIntent) }
             }
-            return@withContext Result.failure(
-                IllegalStateException("Allow 'Install unknown apps' for DashTube, then tap Update again.")
-            )
+            return@withContext InstallOutcome.PermissionRequested
         }
 
-        runCatching {
-            val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
-            val apkFile = File(updatesDir, "DashTube-${release.tagName}.apk")
+        try {
+            val updatesDir = File(context.cacheDir, "updates").apply {
+                mkdirs()
+                listFiles()?.forEach { it.delete() }
+            }
+            val safeTag = release.tagName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            val apkFile = File(updatesDir, "DashTube-$safeTag.apk")
             val request = Request.Builder()
                 .url(downloadUrl)
                 .header("User-Agent", "DashTube-Updater")
@@ -78,12 +88,35 @@ object InAppUpdater {
 
             downloadClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    throw IllegalStateException("Download failed (HTTP ${response.code})")
+                    return@withContext InstallOutcome.Failed("Download failed (HTTP ${response.code})")
                 }
-                val body = response.body ?: throw IllegalStateException("Empty APK response")
+                val body = response.body
+                val totalBytes = body.contentLength()
+                var downloadedBytes = 0L
+                var lastReportedPercent = -1
+
                 apkFile.outputStream().use { out ->
-                    body.byteStream().copyTo(out)
+                    body.byteStream().use { input ->
+                        val buffer = ByteArray(16 * 1024)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            out.write(buffer, 0, read)
+                            downloadedBytes += read
+                            if (totalBytes > 0L) {
+                                val pct = ((downloadedBytes * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                                if (pct != lastReportedPercent) {
+                                    lastReportedPercent = pct
+                                    withContext(Dispatchers.Main) { onProgress(pct) }
+                                }
+                            }
+                        }
+                    }
                 }
+            }
+
+            if (!apkFile.exists() || apkFile.length() <= 0L) {
+                return@withContext InstallOutcome.Failed("Downloaded APK is empty")
             }
 
             val apkUri = FileProvider.getUriForFile(
@@ -99,6 +132,9 @@ object InAppUpdater {
             withContext(Dispatchers.Main) {
                 context.startActivity(installIntent)
             }
+            InstallOutcome.InstallerLaunched
+        } catch (e: Exception) {
+            InstallOutcome.Failed(e.message ?: "Update download failed")
         }
     }
 

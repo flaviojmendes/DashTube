@@ -1,6 +1,6 @@
 # DashTube
 
-Minimalist YouTube & Live TV (IPTV M3U/M3U8) experience for Android Auto (Android 15–17) with a dedicated phone remote controller.
+Minimalist YouTube & Live TV (IPTV M3U/M3U8) experience for Android Auto (Android 15–17) with a dedicated phone remote controller and built-in OTA self-updates.
 
 [![Android](https://img.shields.io/badge/Android-15%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white)](https://www.android.com/)
 [![License](https://img.shields.io/badge/License-GPLv3-blue.svg?style=for-the-badge)](LICENSE)
@@ -11,28 +11,16 @@ Minimalist YouTube & Live TV (IPTV M3U/M3U8) experience for Android Auto (Androi
 - **Minimalist Car Screen:** Launches straight into dark OLED YouTube with auto-theater playback and an auto-hiding minimal floating control pill.
 - **Phone Remote & Live TV Hub:** Browse YouTube or M3U/M3U8 IPTV playlists right from your phone and tap any video or channel to cast instantly to the car screen — with zero pairing and live playback controls.
 - **Share from Official YouTube:** Tap **Share → Play in Car** from the official YouTube app to cast any video straight to your head unit.
-- **Native Media3 ExoPlayer IPTV:** Fullscreen HLS / MPEG-TS / DASH / HTTP playback with clean audio & WebView isolation so YouTube never interrupts Live TV.
+- **Native Media3 ExoPlayer IPTV:** Fullscreen HLS / MPEG-TS / DASH / HTTP playback with full WebView/audio isolation so YouTube never interrupts Live TV.
+- **Built-in OTA Self-Updater:** No third-party app store or updater required. DashTube checks GitHub Releases automatically and downloads + installs signed in-place updates directly inside the app.
 - **Android 17 Ready:** Foreground service session continuity while the phone screen is locked, car `DisplayContext` anchoring, and secondary-display focus handling.
 
-## OTA Updates
+## Built-in OTA Updates (No Third-Party App Required)
 
-DashTube supports two ways to receive automatic Over-The-Air updates from GitHub Releases:
-
-### 1. Built-in In-App OTA Updater
-Open **DashTube** on your phone. Whenever a new GitHub Release is published, an **"Update available — Tap to install"** banner appears automatically at the top of the screen to download and install the signed APK in place.
-
-### 2. Automatic Background OTA via Obtainium (Recommended)
-Install **[Obtainium](https://github.com/ImranR98/Obtainium)** on your phone and add this repository URL:
-
-```text
-https://github.com/flaviojmendes/DashTube
-```
-
-Or tap the 1-click Obtainium link:
-
-[<img src="https://img.shields.io/badge/Get_OTA_Updates_on-Obtainium-6750A4?style=for-the-badge" height="36" alt="Add to Obtainium">](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22com.dashtube.app%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Fflaviojmendes%2FDashTube%22%2C%22author%22%3A%22flaviojmendes%22%2C%22name%22%3A%22DashTube%22%2C%22preferredApkIndex%22%3A0%7D)
-
-> **Tip for Android Auto:** If your Android Auto host requires Play Store installer attribution, enable **Use Shizuku to pretend to be Google Play** in Obtainium (or install initially via `adb install -r -i "com.android.vending" DashTube-1.0.0.apk`).
+1. Install the latest signed APK from [GitHub Releases](https://github.com/flaviojmendes/DashTube/releases/latest).
+2. Whenever a newer release is published, opening **DashTube** on your phone automatically shows an **"Update available — Tap to install"** banner at the top of the screen (you can also check manually via **Menu → Check for Updates**).
+3. Tap the banner: DashTube downloads the signed APK with live progress and launches Android's built-in installer to update in place (preserving your IPTV playlists, favorites, and YouTube login).
+   - On the first OTA update, Android will prompt once to allow **"Install unknown apps"** for DashTube — as soon as you toggle it on and return, the update resumes automatically.
 
 ## Android Auto Setup
 
@@ -40,15 +28,17 @@ Or tap the 1-click Obtainium link:
 2. Tap **Version** 10 times to unlock Developer Mode.
 3. Open **⋮ → Developer settings** and enable **Unknown sources**.
 
+*(If your Android Auto host requires Play Store installer attribution for initial sideloading, install the first release with `adb install -r -i "com.android.vending" DashTube-1.0.1.apk`.)*
+
 ## Publishing a New OTA Release
 
 1. Bump `versionCode` and `versionName` in `app/build.gradle.kts`.
 2. Commit, tag, and push:
    ```bash
-   git tag v1.0.1
+   git tag v1.0.2
    git push origin main --tags
    ```
-3. GitHub Actions automatically builds, signs with the persistent release keystore, and publishes the new APK to GitHub Releases.
+3. GitHub Actions automatically tests, builds, signs with the persistent release keystore, and publishes the new APK to GitHub Releases — which DashTube picks up automatically for OTA updates.
 
 ## License
 

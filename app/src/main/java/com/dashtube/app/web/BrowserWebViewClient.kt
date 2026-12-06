@@ -97,8 +97,19 @@ class BrowserWebViewClient(
             view.evaluateJavascript(YouTubeCarEnhancer.PAUSE_ALL_MEDIA_SCRIPT, null)
             view.onPause()
         } else if (CarPlaybackBridge.isNetflixHost(host)) {
-            android.webkit.CookieManager.getInstance().flush()
-            if (!CarPlaybackBridge.isNetflixAuthUrl(url)) {
+            val cm = android.webkit.CookieManager.getInstance()
+            cm.flush()
+            val currentUrl = url.orEmpty()
+            val isAuth = CarPlaybackBridge.isNetflixAuthUrl(currentUrl)
+            val cookies = runCatching { cm.getCookie("https://www.netflix.com").orEmpty() }.getOrDefault("")
+            val hasSession = cookies.contains("NetflixId=", ignoreCase = true) ||
+                cookies.contains("SecureNetflixId=", ignoreCase = true)
+            if (!isAuth && hasSession && !UserAgentManager.isNetflixIdentityApplied(view, desktop = true)) {
+                UserAgentManager.applyNetflixIdentity(view, desktop = true)
+                view.loadUrl(if (CarPlaybackBridge.isNetflixWatchUrl(currentUrl)) currentUrl else CarPlaybackBridge.NETFLIX_HOME_URL)
+                return
+            }
+            if (!isAuth) {
                 view.evaluateJavascript(NetflixCarEnhancer.CAR_NETFLIX_SCRIPT, null)
             }
         } else if (CarPlaybackBridge.isYouTubeHost(host)) {

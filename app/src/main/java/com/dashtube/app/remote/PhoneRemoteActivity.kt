@@ -538,6 +538,14 @@ class PhoneRemoteActivity : AppCompatActivity() {
         }
     }
 
+    private fun hasNetflixSessionCookie(): Boolean {
+        val cookies = runCatching {
+            CookieManager.getInstance().getCookie("https://www.netflix.com").orEmpty()
+        }.getOrDefault("")
+        return cookies.contains("NetflixId=", ignoreCase = true) ||
+            cookies.contains("SecureNetflixId=", ignoreCase = true)
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private fun createNetflixWebView(): WebView {
         return WebView(this).apply {
@@ -565,15 +573,15 @@ class PhoneRemoteActivity : AppCompatActivity() {
                 builtInZoomControls = true
                 displayZoomControls = false
             }
-            // Start with genuine Mobile Android Chrome identity (real device Chromium version,
-            // no "; wv" token, no spoofed Windows platform) so Netflix sign-in and phone browsing
-            // pass Netflix's auth checks cleanly. Automatically promotes to Desktop Linux Chrome
-            // only when opening a /watch/ URL locally on the phone.
-            UserAgentManager.applyNetflixIdentity(this, desktop = false)
             CookieManager.getInstance().also { cm ->
                 cm.setAcceptCookie(true)
                 cm.setAcceptThirdPartyCookies(this, true)
             }
+            // Use genuine Mobile Android Chrome on Netflix sign-in so login succeeds cleanly;
+            // once signed in (NetflixId cookie present), switch to Desktop Linux Chrome so
+            // Netflix serves the full web catalog & player instead of the "Open App" wall.
+            val alreadySignedIn = hasNetflixSessionCookie()
+            UserAgentManager.applyNetflixIdentity(this, desktop = alreadySignedIn)
             addJavascriptInterface(object {
                 @JavascriptInterface
                 fun onVideoSelected(url: String) {
@@ -605,7 +613,7 @@ class PhoneRemoteActivity : AppCompatActivity() {
                     resultMsg: Message?
                 ): Boolean {
                     val hostView = view ?: return false
-                    val popupUrl = hostView.hitTestResult?.extra
+                    val popupUrl = hostView.hitTestResult.extra
                     if (!popupUrl.isNullOrBlank()) {
                         hostView.loadUrl(popupUrl)
                         return true
@@ -644,22 +652,19 @@ class PhoneRemoteActivity : AppCompatActivity() {
                         }
                         return true
                     }
-                    if (CarPlaybackBridge.isNetflixWatchUrl(url)) {
-                        if (shouldCastNetflixToCarNow()) {
-                            castUrlToCar(url)
-                            return true
-                        }
-                        if (!UserAgentManager.isNetflixIdentityApplied(view, desktop = true)) {
-                            UserAgentManager.applyNetflixIdentity(view, desktop = true)
+                    if (CarPlaybackBridge.isNetflixWatchUrl(url) && shouldCastNetflixToCarNow()) {
+                        castUrlToCar(url)
+                        return true
+                    }
+                    val host = request.url?.host
+                    if (CarPlaybackBridge.isNetflixHost(host)) {
+                        val isAuth = CarPlaybackBridge.isNetflixAuthUrl(url)
+                        val needDesktop = !isAuth && (hasNetflixSessionCookie() || CarPlaybackBridge.isNetflixWatchUrl(url))
+                        if (!UserAgentManager.isNetflixIdentityApplied(view, desktop = needDesktop)) {
+                            UserAgentManager.applyNetflixIdentity(view, desktop = needDesktop)
                             view.loadUrl(url)
                             return true
                         }
-                    } else if (CarPlaybackBridge.isNetflixAuthUrl(url) &&
-                        !UserAgentManager.isNetflixIdentityApplied(view, desktop = false)
-                    ) {
-                        UserAgentManager.applyNetflixIdentity(view, desktop = false)
-                        view.loadUrl(url)
-                        return true
                     }
                     val scheme = request.url?.scheme?.lowercase()
                     return scheme != "http" && scheme != "https"
@@ -668,6 +673,28 @@ class PhoneRemoteActivity : AppCompatActivity() {
                 override fun onPageFinished(view: WebView, url: String?) {
                     super.onPageFinished(view, url)
                     CookieManager.getInstance().flush()
+                    val currentUrl = url.orEmpty()
+                    val host = runCatching { Uri.parse(currentUrl).host }.getOrNull()
+                    if (CarPlaybackBridge.isNetflixHost(host)) {
+                        val isAuth = CarPlaybackBridge.isNetflixAuthUrl(currentUrl)
+                        if (!isAuth && hasNetflixSessionCookie() &&
+                            !UserAgentManager.isNetflixIdentityApplied(view, desktop = true)
+                        ) {
+                            UserAgentManager.applyNetflixIdentity(view, desktop = true)
+                            val target = if (CarPlaybackBridge.isNetflixWatchUrl(currentUrl)) {
+                                currentUrl
+                            } else {
+                                CarPlaybackBridge.NETFLIX_HOME_URL
+                            }
+                            view.loadUrl(target)
+                            return
+                        }
+                        if (isAuth && !UserAgentManager.isNetflixIdentityApplied(view, desktop = false)) {
+                            UserAgentManager.applyNetflixIdentity(view, desktop = false)
+                            view.loadUrl(currentUrl)
+                            return
+                        }
+                    }
                     if (!CarPlaybackBridge.isNetflixAuthUrl(url)) {
                         if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                             view.evaluateJavascript(WebScripts.DRM_L3_ENFORCER_JS, null)
@@ -686,7 +713,7 @@ class PhoneRemoteActivity : AppCompatActivity() {
                     }
                 }
             }
-            loadUrl(CarPlaybackBridge.NETFLIX_HOME_URL)
+            loadUrl(if (alreadySignedIn) CarPlaybackBridge.NETFLIX_HOME_URL else CarPlaybackBridge.NETFLIX_LOGIN_URL)
         }.also {
             netflixWebView = it
         }
@@ -754,8 +781,12 @@ class PhoneRemoteActivity : AppCompatActivity() {
                 onHome = {
                     if (selectedTab == RemoteTab.NETFLIX) {
                         netflixWebView?.let { wv ->
-                            UserAgentManager.applyNetflixIdentity(wv, desktop = false)
-                            wv.loadUrl(CarPlaybackBridge.NETFLIX_HOME_URL)
+                            val signedIn = hasNetflixSessionCookie()
+                            UserAgentManager.applyNetflixIdentity(wv, desktop = signedIn)
+                            wv.loadUrl(
+                                if (signedIn) CarPlaybackBridge.NETFLIX_HOME_URL
+                                else CarPlaybackBridge.NETFLIX_LOGIN_URL
+                            )
                         }
                     } else {
                         remoteWebView?.loadUrl(CarPlaybackBridge.YOUTUBE_HOME_URL)

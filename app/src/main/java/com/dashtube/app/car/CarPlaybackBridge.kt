@@ -39,6 +39,7 @@ object CarPlaybackBridge {
 
     const val YOUTUBE_HOME_URL = "https://m.youtube.com/"
     const val NETFLIX_HOME_URL = "https://www.netflix.com/browse"
+    const val NETFLIX_LOGIN_URL = "https://www.netflix.com/login"
     const val NETFLIX_CLEAR_COOKIES_URL = "https://www.netflix.com/clearcookies"
 
     data class CarPlaybackState(
